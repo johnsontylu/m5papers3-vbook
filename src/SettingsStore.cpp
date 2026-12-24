@@ -15,6 +15,16 @@ struct ProgressRecord {
     uint32_t totalChapters;
 };
 
+// V2 appends the per-book text direction; V1 files stay readable (layoutMode=0).
+struct ProgressRecordV2 {
+    uint32_t magic;
+    uint32_t chapterIndex;
+    uint32_t byteOffset;
+    uint32_t totalChapters;
+    uint8_t  layoutMode; // TextDirection: 0=Vertical, 1=Horizontal
+    uint8_t  reserved[3];
+};
+
 } // namespace
 
 bool SettingsStore::loadSettings(ReaderSettings& outSettings) {
@@ -118,13 +128,17 @@ bool SettingsStore::loadBookProgress(bool sdMounted, const std::string& bookPath
         if (SD.exists(pPath.c_str())) {
             File f = SD.open(pPath.c_str(), FILE_READ);
             if (f) {
-                ProgressRecord rec{};
+                ProgressRecordV2 rec{};
                 const size_t rd = f.read(reinterpret_cast<uint8_t*>(&rec), sizeof(rec));
                 f.close();
-                if (rd == sizeof(rec) && rec.magic == kProgMagic) {
+                if (rd >= sizeof(ProgressRecord) &&
+                    (rec.magic == kProgMagic || rec.magic == kProgMagicV2)) {
                     outProgress.chapterIndex  = rec.chapterIndex;
                     outProgress.byteOffset    = rec.byteOffset;
                     outProgress.totalChapters = (rec.totalChapters > 0) ? rec.totalChapters : 1;
+                    outProgress.layoutMode    = (rec.magic == kProgMagicV2 && rec.layoutMode <= 1)
+                                                    ? rec.layoutMode
+                                                    : 0;
                     outProgress.valid         = true;
                     return true;
                 }
@@ -140,6 +154,8 @@ bool SettingsStore::loadBookProgress(bool sdMounted, const std::string& bookPath
             outProgress.chapterIndex  = prefs.getUInt("progCh", 0);
             outProgress.byteOffset    = prefs.getUInt("progOff", 0);
             outProgress.totalChapters = prefs.getUInt("progTot", 1);
+            const uint8_t savedLayout = prefs.getUChar("progLayout", 0);
+            outProgress.layoutMode    = (savedLayout <= 1) ? savedLayout : 0;
             outProgress.valid         = true;
             prefs.end();
             return true;
@@ -159,7 +175,12 @@ bool SettingsStore::saveBookProgress(bool sdMounted, const std::string& bookPath
         const std::string pPath = buildProgressPath(bookPath);
         File f = SD.open(pPath.c_str(), FILE_WRITE);
         if (f) {
-            ProgressRecord rec{kProgMagic, progress.chapterIndex, progress.byteOffset, progress.totalChapters};
+            ProgressRecordV2 rec{kProgMagicV2,
+                                 progress.chapterIndex,
+                                 progress.byteOffset,
+                                 progress.totalChapters,
+                                 static_cast<uint8_t>(progress.layoutMode <= 1 ? progress.layoutMode : 0),
+                                 {0, 0, 0}};
             f.write(reinterpret_cast<const uint8_t*>(&rec), sizeof(rec));
             f.close();
         }
@@ -172,6 +193,7 @@ bool SettingsStore::saveBookProgress(bool sdMounted, const std::string& bookPath
         prefs.putUInt("progCh", progress.chapterIndex);
         prefs.putUInt("progOff", progress.byteOffset);
         prefs.putUInt("progTot", progress.totalChapters);
+        prefs.putUChar("progLayout", static_cast<uint8_t>(progress.layoutMode <= 1 ? progress.layoutMode : 0));
         prefs.end();
     }
 

@@ -7,6 +7,13 @@
 
 namespace vbook {
 
+// Text direction is independent of grip orientation: a book may be read in
+// horizontal lines while holding the device in portrait, and vice versa.
+enum class TextDirection : uint8_t {
+    Vertical   = 0, // Columns top-to-bottom, right-to-left (Taiwan traditional)
+    Horizontal = 1  // Lines left-to-right, top-to-bottom
+};
+
 struct VerticalLayoutConfig {
     int32_t  screenWidth          = 960;
     int32_t  screenHeight         = 540;
@@ -21,6 +28,7 @@ struct VerticalLayoutConfig {
     bool     enablePunctCentering = true;
     bool     enableKinsoku        = true;
     uint8_t  scToTcMode           = 0;   // Included in cache hash so toggling SC->TC refreshes .idx
+    TextDirection textDirection   = TextDirection::Vertical; // Per-book; in cache hash
 
     // Computes deterministic fingerprint for pagination cache invalidation
     uint32_t computeHash() const;
@@ -46,7 +54,7 @@ public:
     // page is prepared in the background and the reader touches the screen).
     using AbortFn = bool (*)(void* ctx);
 
-    // Lays out a single vertical page starting from startOffset in UTF-8 text.
+    // Lays out a single page (direction per config) starting from startOffset in UTF-8 text.
     // When dryRun == true, performs fast pagination calculation without drawing pixels.
     PageLayoutResult layoutPage(const char* utf8Text,
                                 size_t textLen,
@@ -73,6 +81,14 @@ public:
     static bool isVerticalEllipsis(uint32_t cp);
 
 private:
+    PageLayoutResult layoutPageHorizontal(const char* utf8Text,
+                                          size_t textLen,
+                                          size_t startOffset,
+                                          FontManager* fontMgr,
+                                          bool dryRun,
+                                          AbortFn abortFn,
+                                          void* abortCtx) const;
+
     struct PlacedGlyph {
         uint32_t       displayCp;
         int32_t        cellX;

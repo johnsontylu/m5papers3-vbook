@@ -192,7 +192,8 @@ void ReaderUi::drawSleepBanner(HalPaperS3& hal, FontManager& fonts) const {
 
 void ReaderUi::renderOverlayMenu(HalPaperS3& hal,
                                  FontManager& fonts,
-                                 const ReaderSettings& settings) {
+                                 const ReaderSettings& settings,
+                                 uint8_t textDirection) {
     clearButtons();
 
     M5Canvas& canvas    = hal.canvas();
@@ -201,7 +202,7 @@ void ReaderUi::renderOverlayMenu(HalPaperS3& hal,
     const bool portrait = (h > w);
 
     const int32_t panelW = std::min<int32_t>(w - 28, 504);
-    const int32_t panelH = portrait ? 546 : 496;
+    const int32_t panelH = portrait ? 600 : 524;
     const int32_t px     = (w - panelW) / 2;
     const int32_t py     = (h - panelH) / 2;
 
@@ -243,8 +244,8 @@ void ReaderUi::renderOverlayMenu(HalPaperS3& hal,
     const int32_t labelW = 62;
     const int32_t ctrlX  = innerX + labelW;
     const int32_t ctrlW  = innerW - labelW;
-    const int32_t rowH   = portrait ? 44 : 38;
-    const int32_t rowGap = portrait ? 10 : 8;
+    const int32_t rowH   = portrait ? 44 : 34;
+    const int32_t rowGap = portrait ? 10 : 6;
     const int32_t btnGap = 8;
     const int32_t lblOff = (rowH - 24) / 2;
 
@@ -284,7 +285,24 @@ void ReaderUi::renderOverlayMenu(HalPaperS3& hal,
     }
     curY += rowH + rowGap;
 
-    // Row 3: Font Family Picker button [ <Current Font Name>    選擇 → ]
+    // Row 3: Text direction (per book) [直排] [橫排]
+    fonts.drawUiText("排版", innerX, curY + lblOff, 24, TFT_BLACK, TFT_WHITE, false, false, true);
+    static const char* kDirectionLabels[2] = {"直排", "橫排"};
+    const int32_t dirBtnW = (ctrlW - btnGap) / 2;
+    for (int i = 0; i < 2; ++i) {
+        drawButton(canvas,
+                   fonts,
+                   {ctrlX + i * (dirBtnW + btnGap), curY, dirBtnW, rowH},
+                   kDirectionLabels[i],
+                   24,
+                   textDirection == static_cast<uint8_t>(i),
+                   false,
+                   UiCommand::SetTextDirection,
+                   i);
+    }
+    curY += rowH + rowGap;
+
+    // Row 4: Font Family Picker button [ <Current Font Name>    選擇 → ]
     fonts.drawUiText("字型", innerX, curY + lblOff, 24, TFT_BLACK, TFT_WHITE, false, false, true);
     const Rect fontBtn{ctrlX, curY, ctrlW, rowH};
     canvas.fillRoundRect(fontBtn.x, fontBtn.y, fontBtn.w, fontBtn.h, 6, kLightGrayFill);
@@ -295,7 +313,7 @@ void ReaderUi::renderOverlayMenu(HalPaperS3& hal,
     _buttons.push_back({fontBtn, UiCommand::OpenFontPicker, 0});
     curY += rowH + rowGap;
 
-    // Row 4: Simplified -> Traditional Chinese conversion [自動] [開] [關]
+    // Row 5: Simplified -> Traditional Chinese conversion [自動] [開] [關]
     fonts.drawUiText("簡繁", innerX, curY + lblOff, 24, TFT_BLACK, TFT_WHITE, false, false, true);
     static const char* kScTcLabels[3] = {"自動", "開", "關"};
     for (int i = 0; i < 3; ++i) {
@@ -311,7 +329,7 @@ void ReaderUi::renderOverlayMenu(HalPaperS3& hal,
     }
     curY += rowH + rowGap;
 
-    // Row 5: Auto Deep Sleep timeout [關閉] [5分] [10分] [30分]
+    // Row 6: Auto Deep Sleep timeout [關閉] [5分] [10分] [30分]
     fonts.drawUiText("休眠", innerX, curY + lblOff, 24, TFT_BLACK, TFT_WHITE, false, false, true);
     static constexpr uint16_t kSleepPresets[4] = {0, 5, 10, 30};
     static const char* kSleepLabels[4]         = {"關閉", "5分", "10分", "30分"};
@@ -331,7 +349,7 @@ void ReaderUi::renderOverlayMenu(HalPaperS3& hal,
 
     canvas.drawFastHLine(innerX, curY - (portrait ? 7 : 5), innerW, kMidGrayBorder);
 
-    // Row 6: Orientation | Sleep Now | Full Refresh
+    // Row 7: Orientation | Sleep Now | Full Refresh
     const int32_t triW = (innerW - btnGap * 2) / 3;
     const char* orientLabel = (settings.orientation == DisplayOrientation::Landscape)
                                   ? "切換直握"
@@ -362,7 +380,7 @@ void ReaderUi::renderOverlayMenu(HalPaperS3& hal,
                UiCommand::ForceFullRefresh);
     curY += rowH + rowGap + 2;
 
-    // Row 7: TOC | Wi-Fi Transfer | Bookshelf
+    // Row 8: TOC | Wi-Fi Transfer | Bookshelf
     drawButton(canvas,
                fonts,
                {innerX, curY, triW, rowH + 4},

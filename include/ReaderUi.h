@@ -31,6 +31,7 @@ enum class UiCommand : uint8_t {
     SetFontSize,       // payload = font size px (24, 28, 32, 36, 40)
     SetLineSpacing,    // payload = 0 (tight), 1 (normal), 2 (loose)
     SetScToTcMode,     // payload = 0 (Auto), 1 (AlwaysOn), 2 (Off)
+    SetTextDirection,  // payload = 0 (Vertical), 1 (Horizontal); per book
     SetSleepTimeout,   // payload = minutes (0, 5, 10, 30)
     CycleFontPrev,
     CycleFontNext,
@@ -144,7 +145,8 @@ public:
     // Draw floating settings menu centered over the current canvas content
     void renderOverlayMenu(HalPaperS3& hal,
                            FontManager& fonts,
-                           const ReaderSettings& settings);
+                           const ReaderSettings& settings,
+                           uint8_t textDirection = 0); // TextDirection of the open book
 
     // Draw floating Quick Jump (Chapter + Page numpad) modal over the reading canvas
     void renderJumpModal(HalPaperS3& hal,

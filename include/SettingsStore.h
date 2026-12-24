@@ -40,6 +40,7 @@ struct BookProgress {
     uint32_t chapterIndex  = 0;
     uint32_t byteOffset    = 0;
     uint32_t totalChapters = 1;
+    uint8_t  layoutMode    = 0; // TextDirection: 0=Vertical (default), 1=Horizontal; per book
     bool     valid         = false;
 };
 
@@ -47,7 +48,8 @@ class SettingsStore {
 public:
     static constexpr const char* kNvsNamespace = "vbook";
     static constexpr uint8_t     kConfigSchema = 2; // v2 defaults to Portrait orientation
-    static constexpr uint32_t    kProgMagic    = 0x31504256; // "VBP1"
+    static constexpr uint32_t    kProgMagic    = 0x31504256; // "VBP1" (legacy, no layoutMode)
+    static constexpr uint32_t    kProgMagicV2  = 0x32504256; // "VBP2" (adds per-book layoutMode)
 
     // Global settings persistence (ESP32 NVS, works with or without SD card)
     bool loadSettings(ReaderSettings& outSettings);

@@ -34,7 +34,7 @@ using namespace vbook;
 
 namespace {
 
-constexpr const char* kFirmwareVersion          = "V3.21";
+constexpr const char* kFirmwareVersion          = "V3.22";
 constexpr const char* kFirmwareAuthor           = "johnsontylu@gmail.com";
 constexpr uint32_t    kLightSleepIdleThresholdMs = 120000;
 constexpr uint32_t    kUsbPromptTimeoutMs        = 3000;
@@ -52,6 +52,7 @@ UsbMassStorage       g_usbMsc;
 ReaderUi             g_ui;
 
 ReaderSettings                 g_settings;
+uint8_t                        g_textDirection = 0; // TextDirection of the open book (per-book, persisted)
 UiMode                         g_uiMode            = UiMode::Reading;
 bool                           g_layoutDirty            = false; // Deferred reflow when closing settings overlay
 bool                           g_reloadChOnClose        = false; // Deferred chapter reload when toggling SC->TC
@@ -167,6 +168,7 @@ VerticalLayoutConfig buildLayoutConfig() {
     cfg.enablePunctCentering = true;
     cfg.enableKinsoku        = true;
     cfg.scToTcMode           = static_cast<uint8_t>(g_settings.scToTcMode);
+    cfg.textDirection        = static_cast<TextDirection>(g_textDirection);
     return cfg;
 }
 
@@ -204,6 +206,7 @@ void saveActiveReadingProgress() {
     prog.chapterIndex  = static_cast<uint32_t>(g_reader.getCurrentChapterIndex());
     prog.byteOffset    = getCurrentByteOffset();
     prog.totalChapters = static_cast<uint32_t>(std::max<size_t>(1, g_reader.getChapterCount()));
+    prog.layoutMode    = g_textDirection;
     prog.valid         = true;
     g_store.saveBookProgress(g_hal.isSdMounted(), g_reader.getBookPath(), prog);
 }
@@ -571,7 +574,7 @@ bool showSpeculativeNextPage() {
 // Fast overlay draw: stamps menu directly onto existing reading canvas without re-rendering book text!
 void renderOverlayFast() {
     g_uiMode = UiMode::OverlayMenu;
-    g_ui.renderOverlayMenu(g_hal, g_fonts, g_settings);
+    g_ui.renderOverlayMenu(g_hal, g_fonts, g_settings, g_textDirection);
     const uint32_t ms = g_hal.flushCanvas(false, false);
     Serial.printf("[V-Book] Overlay updated in %lu ms\n", static_cast<unsigned long>(ms));
 }
@@ -1157,6 +1160,7 @@ bool openBookAndResume(const std::string& path, bool forceFullRefresh) {
 
     BookProgress prog;
     const bool hasProg = g_store.loadBookProgress(g_hal.isSdMounted(), g_reader.getBookPath(), prog);
+    g_textDirection    = prog.layoutMode; // Per-book direction; new books default to vertical
     const uint32_t chapterStartMs = millis();
     uint32_t paginateStartMs      = chapterStartMs;
     if (hasProg && prog.chapterIndex < g_reader.getChapterCount()) {
@@ -1291,6 +1295,18 @@ void handleUiCommand(const UiHitResult& hit) {
                 g_store.saveSettings(g_settings);
                 g_reloadChOnClose = true;
                 g_layoutDirty     = true;
+                renderOverlayFast();
+            }
+            break;
+        }
+
+        case UiCommand::SetTextDirection: {
+            const uint8_t newDir = static_cast<uint8_t>(hit.payload);
+            if (newDir <= 1 && newDir != g_textDirection) {
+                g_textDirection = newDir;
+                saveActiveReadingProgress(); // Persist per-book choice immediately
+                g_layoutDirty            = true;
+                g_fontFullRefreshPending = true; // Direction change earns a quality refresh
                 renderOverlayFast();
             }
             break;
@@ -2525,10 +2541,20 @@ void loop() {
         if (g_uiMode == UiMode::Reading) {
             switch (touch.action) {
                 case TouchAction::NextPage:
-                    goNextPage();
+                    // Hal zones assume vertical (right-to-left): left=next, right=prev.
+                    // Horizontal text reads left-to-right, so mirror the zones.
+                    if (g_textDirection == static_cast<uint8_t>(TextDirection::Horizontal)) {
+                        goPrevPage();
+                    } else {
+                        goNextPage();
+                    }
                     break;
                 case TouchAction::PrevPage:
-                    goPrevPage();
+                    if (g_textDirection == static_cast<uint8_t>(TextDirection::Horizontal)) {
+                        goNextPage();
+                    } else {
+                        goPrevPage();
+                    }
                     break;
                 case TouchAction::CenterMenu:
                     renderOverlayFast();

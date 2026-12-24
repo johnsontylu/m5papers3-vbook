@@ -26,6 +26,7 @@ uint32_t VerticalLayoutConfig::computeHash() const {
     mix(static_cast<uint32_t>((enablePunctCentering ? 1u : 0u) |
                               (enableKinsoku ? 2u : 0u) |
                               ((scToTcMode & 0x0Fu) << 4) |
+                              ((static_cast<uint32_t>(textDirection) & 0x03u) << 8) |
                               (1u << 12))); // V3.7 XHTML strip + SC->TC cache epoch
     return h;
 }
@@ -229,6 +230,10 @@ PageLayoutResult VerticalLayoutEngine::layoutPage(const char* utf8Text,
                                                   bool dryRun,
                                                   AbortFn abortFn,
                                                   void* abortCtx) const {
+    if (_cfg.textDirection == TextDirection::Horizontal) {
+        return layoutPageHorizontal(utf8Text, textLen, startOffset, fontMgr, dryRun, abortFn, abortCtx);
+    }
+
     PageLayoutResult result{};
     result.startOffset = startOffset;
     result.nextOffset  = startOffset;
@@ -406,6 +411,167 @@ PageLayoutResult VerticalLayoutEngine::layoutPage(const char* utf8Text,
     }
 
     // Guarantee forward progress even in degenerate layouts
+    if (pos == startOffset && pos < textLen) {
+        nextUtf8Codepoint(utf8Text, textLen, pos);
+    }
+
+    result.nextOffset = pos;
+    result.reachedEnd = (pos >= textLen);
+    return result;
+}
+
+
+// Horizontal layout: lines run left-to-right, top-to-bottom. This is the exact
+// transpose of the vertical algorithm above, with three deliberate differences:
+//  - no vertical glyph substitution (brackets/quotes keep their horizontal forms)
+//  - no punctuation centering (marks sit on the normal baseline cell)
+//  - kinsoku hang goes into the right margin instead of the bottom margin
+// Glyph cells stay monospace in v1 (ASCII included); no word-wrap yet.
+PageLayoutResult VerticalLayoutEngine::layoutPageHorizontal(const char* utf8Text,
+                                                            size_t textLen,
+                                                            size_t startOffset,
+                                                            FontManager* fontMgr,
+                                                            bool dryRun,
+                                                            AbortFn abortFn,
+                                                            void* abortCtx) const {
+    PageLayoutResult result{};
+    result.startOffset = startOffset;
+    result.nextOffset  = startOffset;
+
+    if (!utf8Text || startOffset >= textLen) {
+        result.reachedEnd = true;
+        result.nextOffset = textLen;
+        return result;
+    }
+
+    const int32_t cellSize    = std::max<int32_t>(16, static_cast<int32_t>(_cfg.fontSize));
+    const int32_t charAdvance = cellSize + _cfg.charSpacing;
+    const int32_t lineAdvance = cellSize + _cfg.lineSpacing;
+
+    const int32_t startX = _cfg.marginLeft;
+    const int32_t startY = _cfg.marginTop;
+    const int32_t maxY   = _cfg.screenHeight - _cfg.marginBottom;
+
+    const int32_t usableWidth    = _cfg.screenWidth - _cfg.marginLeft - _cfg.marginRight;
+    const int32_t maxCharsPerLine = std::max<int32_t>(
+        1, (usableWidth + _cfg.charSpacing) / std::max<int32_t>(1, charAdvance));
+
+    // Allow hanging punctuation slightly into the right margin
+    const int32_t maxHangRightX = _cfg.screenWidth - 4;
+
+    struct PendingCell {
+        uint32_t origCp;
+        size_t   byteOffset;
+        int32_t  cellX;
+        int32_t  cellY;
+    };
+
+    std::vector<PendingCell> lineCells;
+    lineCells.reserve(static_cast<size_t>(maxCharsPerLine + 2));
+
+    auto flushLine = [&]() {
+        if (!dryRun && fontMgr) {
+            for (const auto& cell : lineCells) {
+                fontMgr->drawGlyphInCell(cell.origCp,
+                                         cell.cellX,
+                                         cell.cellY,
+                                         static_cast<uint16_t>(cellSize),
+                                         TFT_BLACK,
+                                         TFT_WHITE,
+                                         GlyphAlignMode::Normal);
+                if (abortFn && abortFn(abortCtx)) {
+                    result.aborted = true;
+                    break;
+                }
+            }
+        }
+        result.charsRendered += static_cast<uint32_t>(lineCells.size());
+        lineCells.clear();
+    };
+
+    int32_t curY = startY;
+    size_t  pos  = startOffset;
+
+    bool atParagraphStart = (startOffset == 0) || (utf8Text[startOffset - 1] == '\n');
+
+    while (pos < textLen && (curY + cellSize) <= maxY) {
+        lineCells.clear();
+        int32_t col = 0;
+        bool lineHasHanging = false;
+        bool lineStarted = false;
+
+        if (atParagraphStart && _cfg.paragraphIndentChars > 0) {
+            size_t peekPos = pos;
+            const uint32_t peekCp = nextUtf8Codepoint(utf8Text, textLen, peekPos);
+            if (peekCp != '\n' && peekCp != '\r' && peekCp != ' ' && peekCp != 0x3000) {
+                col = std::min<int32_t>(_cfg.paragraphIndentChars, maxCharsPerLine - 1);
+            }
+        }
+
+        while (pos < textLen) {
+            const size_t charStart = pos;
+            const uint32_t cp = nextUtf8Codepoint(utf8Text, textLen, pos);
+
+            if (cp == '\r' || cp == 0xFEFF) {
+                continue;
+            }
+
+            if (cp == '\n') {
+                atParagraphStart = true;
+                lineStarted = true;
+                break;
+            }
+
+            if (col == 0 && lineCells.empty() && (cp == ' ' || cp == '\t')) {
+                continue;
+            }
+
+            atParagraphStart = false;
+
+            // Kinsoku Rule 1: opening quotes/brackets must not end a line
+            if (_cfg.enableKinsoku && col == (maxCharsPerLine - 1) && isNoEndOfLine(cp) && !lineCells.empty()) {
+                pos = charStart;
+                break;
+            }
+
+            // Line full + Kinsoku Rule 2: closing punctuation must not start a line
+            if (col >= maxCharsPerLine) {
+                if (_cfg.enableKinsoku && isNoStartOfLine(cp)) {
+                    const int32_t hangX = lineCells.empty()
+                                              ? (startX + maxCharsPerLine * charAdvance)
+                                              : (lineCells.back().cellX + cellSize + 1);
+                    if (!lineHasHanging && (hangX + cellSize <= maxHangRightX)) {
+                        lineCells.push_back({cp, charStart, hangX, curY});
+                        lineHasHanging = true;
+                        lineStarted = true;
+                        break;
+                    }
+                    if (lineCells.size() >= 2 && !isNoStartOfLine(lineCells.back().origCp)) {
+                        pos = lineCells.back().byteOffset;
+                        lineCells.pop_back();
+                        break;
+                    }
+                }
+                pos = charStart;
+                break;
+            }
+
+            const int32_t cellX = startX + col * charAdvance;
+            lineCells.push_back({cp, charStart, cellX, curY});
+            lineStarted = true;
+            ++col;
+        }
+
+        flushLine();
+        if (result.aborted) {
+            break;
+        }
+        if (lineStarted || pos < textLen) {
+            ++result.columnsUsed; // Reused as lines-used count in horizontal mode
+        }
+        curY += lineAdvance;
+    }
+
     if (pos == startOffset && pos < textLen) {
         nextUtf8Codepoint(utf8Text, textLen, pos);
     }
