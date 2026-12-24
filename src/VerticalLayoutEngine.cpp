@@ -456,8 +456,10 @@ PageLayoutResult VerticalLayoutEngine::layoutPageHorizontal(const char* utf8Text
     const int32_t maxCharsPerLine = std::max<int32_t>(
         1, (usableWidth + _cfg.charSpacing) / std::max<int32_t>(1, charAdvance));
 
-    // Allow hanging punctuation slightly into the right margin
-    const int32_t maxHangRightX = _cfg.screenWidth - 4;
+    // Allow hanging punctuation into the right margin. Closing marks are far
+    // narrower than a full cell, so 3/4 cell of ink room is enough; the glyph
+    // blit clips at the framebuffer edge regardless.
+    const int32_t maxHangRightX = _cfg.screenWidth - 2;
 
     struct PendingCell {
         uint32_t origCp;
@@ -540,7 +542,7 @@ PageLayoutResult VerticalLayoutEngine::layoutPageHorizontal(const char* utf8Text
                     const int32_t hangX = lineCells.empty()
                                               ? (startX + maxCharsPerLine * charAdvance)
                                               : (lineCells.back().cellX + cellSize + 1);
-                    if (!lineHasHanging && (hangX + cellSize <= maxHangRightX)) {
+                    if (!lineHasHanging && (hangX + (cellSize * 3) / 4 <= maxHangRightX)) {
                         lineCells.push_back({cp, charStart, hangX, curY});
                         lineHasHanging = true;
                         lineStarted = true;

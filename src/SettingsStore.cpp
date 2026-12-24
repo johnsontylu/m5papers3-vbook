@@ -131,8 +131,9 @@ bool SettingsStore::loadBookProgress(bool sdMounted, const std::string& bookPath
                 ProgressRecordV2 rec{};
                 const size_t rd = f.read(reinterpret_cast<uint8_t*>(&rec), sizeof(rec));
                 f.close();
-                if (rd >= sizeof(ProgressRecord) &&
-                    (rec.magic == kProgMagic || rec.magic == kProgMagicV2)) {
+                const bool validV1 = (rec.magic == kProgMagic && rd >= sizeof(ProgressRecord));
+                const bool validV2 = (rec.magic == kProgMagicV2 && rd == sizeof(ProgressRecordV2));
+                if (validV1 || validV2) {
                     outProgress.chapterIndex  = rec.chapterIndex;
                     outProgress.byteOffset    = rec.byteOffset;
                     outProgress.totalChapters = (rec.totalChapters > 0) ? rec.totalChapters : 1;

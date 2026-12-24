@@ -202,7 +202,7 @@ void ReaderUi::renderOverlayMenu(HalPaperS3& hal,
     const bool portrait = (h > w);
 
     const int32_t panelW = std::min<int32_t>(w - 28, 504);
-    const int32_t panelH = portrait ? 600 : 524;
+    const int32_t panelH = portrait ? 564 : 476;
     const int32_t px     = (w - panelW) / 2;
     const int32_t py     = (h - panelH) / 2;
 
@@ -244,7 +244,7 @@ void ReaderUi::renderOverlayMenu(HalPaperS3& hal,
     const int32_t labelW = 62;
     const int32_t ctrlX  = innerX + labelW;
     const int32_t ctrlW  = innerW - labelW;
-    const int32_t rowH   = portrait ? 44 : 34;
+    const int32_t rowH   = portrait ? 44 : 38;
     const int32_t rowGap = portrait ? 10 : 6;
     const int32_t btnGap = 8;
     const int32_t lblOff = (rowH - 24) / 2;

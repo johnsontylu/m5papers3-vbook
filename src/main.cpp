@@ -116,6 +116,7 @@ struct SpeculativePage {
     size_t      textLen     = 0;
     std::string fontPath;
     uint16_t    fontSize    = 0;
+    uint8_t     textDirection = 0;
     uint32_t    renderMs    = 0;       // time spent drawing it in the background
     uint32_t    pushUs      = 0;       // time spent converting it into the panel buffer
     PagePerf    perf;
@@ -409,6 +410,7 @@ bool speculativeMatchesNextPage() {
            g_spec.text == g_reader.getChapterText() &&
            g_spec.textLen == g_reader.getChapterTextLength() &&
            g_spec.fontSize == g_fonts.getFontSize() &&
+           g_spec.textDirection == g_textDirection &&
            g_spec.fontPath == g_fonts.getCurrentFontPath();
 }
 
@@ -466,6 +468,7 @@ void renderSpeculativeNextPage() {
     g_spec.textLen     = g_reader.getChapterTextLength();
     g_spec.fontPath    = g_fonts.getCurrentFontPath();
     g_spec.fontSize    = g_fonts.getFontSize();
+    g_spec.textDirection = g_textDirection;
     g_spec.renderMs    = layoutMs;
     g_spec.pushUs      = 0;
     g_spec.perf        = perf;
@@ -1304,6 +1307,7 @@ void handleUiCommand(const UiHitResult& hit) {
             const uint8_t newDir = static_cast<uint8_t>(hit.payload);
             if (newDir <= 1 && newDir != g_textDirection) {
                 g_textDirection = newDir;
+                g_spec.rendered = false; // Prepared page is in the old direction
                 saveActiveReadingProgress(); // Persist per-book choice immediately
                 g_layoutDirty            = true;
                 g_fontFullRefreshPending = true; // Direction change earns a quality refresh
@@ -1830,7 +1834,7 @@ void printDeviceState() {
     if (!g_bootPerfLine.empty()) {
         Serial.printf("[BOOTPERF] %s\n", g_bootPerfLine.c_str());
     }
-    Serial.printf("[STATE] fw=%s up=%lus mode=%u open=%d book='%s' ch=%u/%u page=%u/%u font='%s' ttf=%d size=%u orient=%u"
+    Serial.printf("[STATE] fw=%s up=%lus mode=%u open=%d book='%s' ch=%u/%u page=%u/%u font='%s' ttf=%d size=%u orient=%u dir=%c"
                   " sd=%d psramFreeKB=%lu heapFreeKB=%lu\n",
                   kFirmwareVersion,
                   static_cast<unsigned long>(millis() / 1000UL),
@@ -1845,6 +1849,7 @@ void printDeviceState() {
                   g_fonts.isUsingTtf() ? 1 : 0,
                   static_cast<unsigned>(g_fonts.getFontSize()),
                   static_cast<unsigned>(g_hal.getOrientation()),
+                  (g_textDirection == static_cast<uint8_t>(TextDirection::Horizontal)) ? 'H' : 'V',
                   g_hal.isSdMounted() ? 1 : 0,
                   static_cast<unsigned long>(g_hal.getFreePsramBytes() / 1024u),
                   static_cast<unsigned long>(g_hal.getFreeHeapBytes() / 1024u));
