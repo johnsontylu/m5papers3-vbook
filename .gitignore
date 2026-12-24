@@ -1,0 +1,40 @@
+# PlatformIO build artifacts & downloaded libraries
+.pio/
+.pioenvs/
+.piolibdeps/
+platformio.local.ini
+
+# IDE / Editor metadata
+.vscode/
+.idea/
+*.code-workspace
+*.swp
+*.swo
+*~
+
+# Temporary build / serial diagnostic logs
+*.log
+_diag*.txt
+*_out.log
+*_err.log
+
+# Local firmware binaries & dumps
+*.bin
+*.elf
+*.map
+
+# Never accidentally commit real Wi-Fi credentials or local book/font test assets
+/wifi.cfg
+/wifi.txt
+*.epub
+*.ttf
+*.otf
+*.ttc
+
+# Keep sdcard_template/wifi.cfg template tracked!
+!sdcard_template/wifi.cfg
+
+# OS generated files
+.DS_Store
+Thumbs.db
+desktop.ini
