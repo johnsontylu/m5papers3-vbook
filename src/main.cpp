@@ -34,7 +34,7 @@ using namespace vbook;
 
 namespace {
 
-constexpr const char* kFirmwareVersion          = "V3.22";
+constexpr const char* kFirmwareVersion          = "V3.23";
 constexpr const char* kFirmwareAuthor           = "johnsontylu@gmail.com";
 constexpr uint32_t    kLightSleepIdleThresholdMs = 120000;
 constexpr uint32_t    kUsbPromptTimeoutMs        = 3000;
@@ -207,8 +207,11 @@ void saveActiveReadingProgress() {
     prog.chapterIndex  = static_cast<uint32_t>(g_reader.getCurrentChapterIndex());
     prog.byteOffset    = getCurrentByteOffset();
     prog.totalChapters = static_cast<uint32_t>(std::max<size_t>(1, g_reader.getChapterCount()));
-    prog.layoutMode    = g_textDirection;
-    prog.valid         = true;
+    prog.layoutMode       = g_textDirection;
+    prog.fontSize         = g_settings.fontSize;
+    prog.lineSpacingLevel = g_settings.lineSpacingLevel;
+    prog.fontPath         = g_fonts.getCurrentFontPath();
+    prog.valid            = true;
     g_store.saveBookProgress(g_hal.isSdMounted(), g_reader.getBookPath(), prog);
 }
 
@@ -1164,6 +1167,18 @@ bool openBookAndResume(const std::string& path, bool forceFullRefresh) {
     BookProgress prog;
     const bool hasProg = g_store.loadBookProgress(g_hal.isSdMounted(), g_reader.getBookPath(), prog);
     g_textDirection    = prog.layoutMode; // Per-book direction; new books default to vertical
+    // Per-book font size / line spacing / font; unset fields inherit current settings
+    if (prog.fontSize != 0 && prog.fontSize != g_settings.fontSize) {
+        g_settings.fontSize = prog.fontSize;
+        g_fonts.setFontSize(prog.fontSize);
+    }
+    if (prog.lineSpacingLevel != 0xFF) {
+        g_settings.lineSpacingLevel = prog.lineSpacingLevel;
+    }
+    if (!prog.fontPath.empty() && prog.fontPath != g_fonts.getCurrentFontPath()) {
+        g_fonts.loadPreferredOrFallback(prog.fontPath, g_hal.isSdMounted());
+        g_settings.fontPath = g_fonts.getCurrentFontPath();
+    }
     const uint32_t chapterStartMs = millis();
     uint32_t paginateStartMs      = chapterStartMs;
     if (hasProg && prog.chapterIndex < g_reader.getChapterCount()) {
@@ -1273,6 +1288,7 @@ void handleUiCommand(const UiHitResult& hit) {
                 g_settings.fontSize = newSize;
                 g_fonts.setFontSize(newSize);
                 g_store.saveSettings(g_settings);
+                saveActiveReadingProgress(); // Per-book font size
                 g_layoutDirty = true;
                 renderOverlayFast(); // Instant ~220ms button update; reflows on close!
             }
@@ -1284,6 +1300,7 @@ void handleUiCommand(const UiHitResult& hit) {
             if (newLevel != g_settings.lineSpacingLevel && newLevel <= 2) {
                 g_settings.lineSpacingLevel = newLevel;
                 g_store.saveSettings(g_settings);
+                saveActiveReadingProgress(); // Per-book line spacing
                 g_layoutDirty = true;
                 renderOverlayFast();
             }
@@ -1332,6 +1349,7 @@ void handleUiCommand(const UiHitResult& hit) {
             if (g_fonts.cycleFont(delta, g_hal.isSdMounted())) {
                 g_settings.fontPath      = g_fonts.getCurrentFontPath();
                 g_store.saveSettings(g_settings);
+                saveActiveReadingProgress(); // Per-book font
                 g_fontFullRefreshPending = true;
                 renderOverlayFast();
             }
@@ -1727,6 +1745,9 @@ void handleUiCommand(const UiHitResult& hit) {
                 const bool ok            = g_fonts.loadFontByPath(targetPath, g_hal.isSdMounted());
                 g_settings.fontPath      = g_fonts.getCurrentFontPath();
                 g_store.saveSettings(g_settings);
+                if (g_prevModeBeforeFontPicker != UiMode::Bookshelf && g_reader.isOpen()) {
+                    saveActiveReadingProgress(); // Per-book font
+                }
                 g_fontFullRefreshPending = true;
                 VBOOK_LOGI("FONT",
                            "Select '%s' -> %s (active='%s', note='%s')",

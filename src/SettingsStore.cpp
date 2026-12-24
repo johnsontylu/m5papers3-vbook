@@ -25,6 +25,18 @@ struct ProgressRecordV2 {
     uint8_t  reserved[3];
 };
 
+// V3 adds per-book font size / line spacing / font path (fixed-size, NUL-terminated).
+struct ProgressRecordV3 {
+    uint32_t magic;
+    uint32_t chapterIndex;
+    uint32_t byteOffset;
+    uint32_t totalChapters;
+    uint8_t  layoutMode;
+    uint8_t  lineSpacingLevel; // 0xFF = unset
+    uint16_t fontSize;         // 0 = unset
+    char     fontPath[160];    // empty = unset
+};
+
 } // namespace
 
 bool SettingsStore::loadSettings(ReaderSettings& outSettings) {
@@ -128,19 +140,28 @@ bool SettingsStore::loadBookProgress(bool sdMounted, const std::string& bookPath
         if (SD.exists(pPath.c_str())) {
             File f = SD.open(pPath.c_str(), FILE_READ);
             if (f) {
-                ProgressRecordV2 rec{};
+                ProgressRecordV3 rec{};
                 const size_t rd = f.read(reinterpret_cast<uint8_t*>(&rec), sizeof(rec));
                 f.close();
                 const bool validV1 = (rec.magic == kProgMagic && rd >= sizeof(ProgressRecord));
                 const bool validV2 = (rec.magic == kProgMagicV2 && rd == sizeof(ProgressRecordV2));
-                if (validV1 || validV2) {
+                const bool validV3 = (rec.magic == kProgMagicV3 && rd == sizeof(ProgressRecordV3));
+                if (validV1 || validV2 || validV3) {
                     outProgress.chapterIndex  = rec.chapterIndex;
                     outProgress.byteOffset    = rec.byteOffset;
                     outProgress.totalChapters = (rec.totalChapters > 0) ? rec.totalChapters : 1;
-                    outProgress.layoutMode    = (rec.magic == kProgMagicV2 && rec.layoutMode <= 1)
+                    outProgress.layoutMode    = ((validV2 || validV3) && rec.layoutMode <= 1)
                                                     ? rec.layoutMode
                                                     : 0;
-                    outProgress.valid         = true;
+                    if (validV3) {
+                        outProgress.fontSize         = (rec.fontSize >= 20 && rec.fontSize <= 48)
+                                                           ? rec.fontSize : 0;
+                        outProgress.lineSpacingLevel = (rec.lineSpacingLevel <= 2)
+                                                           ? rec.lineSpacingLevel : 0xFF;
+                        rec.fontPath[sizeof(rec.fontPath) - 1] = '\0';
+                        outProgress.fontPath = rec.fontPath;
+                    }
+                    outProgress.valid = true;
                     return true;
                 }
             }
@@ -157,6 +178,12 @@ bool SettingsStore::loadBookProgress(bool sdMounted, const std::string& bookPath
             outProgress.totalChapters = prefs.getUInt("progTot", 1);
             const uint8_t savedLayout = prefs.getUChar("progLayout", 0);
             outProgress.layoutMode    = (savedLayout <= 1) ? savedLayout : 0;
+            const uint16_t savedSize  = prefs.getUShort("progFontSize", 0);
+            outProgress.fontSize      = (savedSize >= 20 && savedSize <= 48) ? savedSize : 0;
+            const uint8_t savedSpc    = prefs.getUChar("progLineSpc", 0xFF);
+            outProgress.lineSpacingLevel = (savedSpc <= 2) ? savedSpc : 0xFF;
+            String savedFont          = prefs.getString("progFontPath", "");
+            outProgress.fontPath      = savedFont.c_str();
             outProgress.valid         = true;
             prefs.end();
             return true;
@@ -176,12 +203,15 @@ bool SettingsStore::saveBookProgress(bool sdMounted, const std::string& bookPath
         const std::string pPath = buildProgressPath(bookPath);
         File f = SD.open(pPath.c_str(), FILE_WRITE);
         if (f) {
-            ProgressRecordV2 rec{kProgMagicV2,
-                                 progress.chapterIndex,
-                                 progress.byteOffset,
-                                 progress.totalChapters,
-                                 static_cast<uint8_t>(progress.layoutMode <= 1 ? progress.layoutMode : 0),
-                                 {0, 0, 0}};
+            ProgressRecordV3 rec{};
+            rec.magic            = kProgMagicV3;
+            rec.chapterIndex     = progress.chapterIndex;
+            rec.byteOffset       = progress.byteOffset;
+            rec.totalChapters    = progress.totalChapters;
+            rec.layoutMode       = static_cast<uint8_t>(progress.layoutMode <= 1 ? progress.layoutMode : 0);
+            rec.lineSpacingLevel = (progress.lineSpacingLevel <= 2) ? progress.lineSpacingLevel : 0xFF;
+            rec.fontSize         = progress.fontSize;
+            std::snprintf(rec.fontPath, sizeof(rec.fontPath), "%s", progress.fontPath.c_str());
             f.write(reinterpret_cast<const uint8_t*>(&rec), sizeof(rec));
             f.close();
         }
@@ -195,6 +225,10 @@ bool SettingsStore::saveBookProgress(bool sdMounted, const std::string& bookPath
         prefs.putUInt("progOff", progress.byteOffset);
         prefs.putUInt("progTot", progress.totalChapters);
         prefs.putUChar("progLayout", static_cast<uint8_t>(progress.layoutMode <= 1 ? progress.layoutMode : 0));
+        prefs.putUShort("progFontSize", progress.fontSize);
+        prefs.putUChar("progLineSpc", static_cast<uint8_t>(progress.lineSpacingLevel <= 2
+                                                               ? progress.lineSpacingLevel : 0xFF));
+        prefs.putString("progFontPath", progress.fontPath.c_str());
         prefs.end();
     }
 
