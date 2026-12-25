@@ -296,6 +296,6 @@ m5papers3-vbook/
 
 ## 授權 (License)
 
-本專案以 [MIT License](LICENSE) 開源，歡迎自由使用、修改與商用。第三方元件（`lib/SD/`、`lib/tinyxml2/`、OpenCC 簡繁表、`M5Unified`、`M5GFX`、`OpenFontRender` / FreeType）保留其原授權，詳見 `LICENSE` 末段說明。
+本專案以 [MIT License](LICENSE) 開源，歡迎自由使用、修改與商用。第三方元件（`lib/SD/`、`lib/tinyxml2/`、OpenCC 簡繁表、`M5Unified`、`M5GFX`、`OpenFontRender` / FreeType）保留其原授權，詳見 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
 
 Portions of this software are copyright © The FreeType Project (www.freetype.org). All rights reserved.
