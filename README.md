@@ -1,5 +1,7 @@
 # Project V-Book — M5Stack PaperS3 台灣繁體直排電子書閱讀器 (V3.24)
 
+> **English summary** — Project V-Book is open-source e-book reader firmware for the **M5Stack PaperS3** (ESP32-S3R8, 8 MB OPI PSRAM, 16 MB Flash, 4.7" 540×960 16-gray E-Ink), built for **Traditional Chinese vertical-text reading** — the traditional top-to-bottom, right-to-left column layout that mainstream readers don't support. It reads `.epub` / `.txt` from a microSD card with automatic Simplified→Traditional conversion, custom TrueType fonts (`.ttf`/`.ttc`, including 16 MB-class Source Han Serif, switchable at runtime), per-book layout (vertical/horizontal), font size, line spacing and font memory, USB mass-storage mode, and Wi-Fi book transfer. Includes a patched SPI microSD driver fixing FAT32-corrupting bugs in the upstream arduino-esp32 `sd_diskio.cpp`, a native FreeType renderer with PSRAM glyph cache, and flicker-free E-Ink refresh with speculative next-page pre-rendering. Build with PlatformIO; see the Chinese sections below for details. MIT licensed — commercial use welcome.
+
 專為 **M5Stack PaperS3** (`ESP32-S3R8`, `8MB OPI-PSRAM`, `16MB Flash`, `4.7" 540×960 16灰階 E-Ink`) 打造的台灣繁體中文直排電子書閱讀器韌體。已完成實機驗證，可流暢閱讀 SD 卡上的繁體與簡體（自動簡轉繁）.epub / .txt 與多套自訂 TrueType 字型（`.ttf`/`.ttc`，含 16MB 等級思源宋體動態切換），並支援 **USB 隨身碟模式** 與 **Wi-Fi 區網傳書**。
 
 ---
