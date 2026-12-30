@@ -1,4 +1,4 @@
-# Project V-Book — M5Stack PaperS3 台灣繁體直排電子書閱讀器 (V3.24)
+# Project V-Book — M5Stack PaperS3 台灣繁體直排電子書閱讀器 (V3.25)
 
 > **English summary** — Project V-Book is open-source e-book reader firmware for the **M5Stack PaperS3** (ESP32-S3R8, 8 MB OPI PSRAM, 16 MB Flash, 4.7" 540×960 16-gray E-Ink), built for **Traditional Chinese vertical-text reading** — the traditional top-to-bottom, right-to-left column layout that mainstream readers don't support. It reads `.epub` / `.txt` from a microSD card with automatic Simplified→Traditional conversion, custom TrueType fonts (`.ttf`/`.ttc`, including 16 MB-class Source Han Serif, switchable at runtime), per-book layout (vertical/horizontal), font size, line spacing and font memory, USB mass-storage mode, and Wi-Fi book transfer. Includes a patched SPI microSD driver fixing FAT32-corrupting bugs in the upstream arduino-esp32 `sd_diskio.cpp`, a native FreeType renderer with PSRAM glyph cache, and flicker-free E-Ink refresh with speculative next-page pre-rendering. Build with PlatformIO; see the Chinese sections below for details. MIT licensed — commercial use welcome.
 
@@ -6,7 +6,7 @@
 
 ---
 
-## 核心架構與功能 (V3.24)
+## 核心架構與功能 (V3.25)
 
 1. **`HalPaperS3` 硬體抽象層與電源管理 (`include/HalPaperS3.h`, `src/HalPaperS3.cpp`)**
    - 預設 **直握 (`540×960`)** 口袋書手感（選單內可隨時切換橫握 `960×540`）。
@@ -140,7 +140,7 @@ V3.6 啟用 TinyUSB 複合模式後，平常正常開機插著 USB 時可直接�
 | 指令 | 功能 |
 | :--- | :--- |
 | `L` | 輸出電源狀態、SD 驅動重試統計與 `SD:/.logs/vbook_0.log` |
-| `S` | 輸出目前狀態（版號、開機秒數、模式、書籍、章節頁碼、字型、記憶體） |
+| `S` | 輸出目前狀態及 `[MEM]`：可供位元組存取的內部 SRAM 剩餘量、最低剩餘量、最大連續區塊，PSRAM 最大連續區塊，以及字形快取筆數、已用量與已配置池容量（KB） |
 | `N` / `P` | 下一頁 / 上一頁（與觸控點擊走同一條路徑） |
 | `B` | 翻頁基準測試：模擬正常閱讀節奏（等下一頁準備好才翻），往前翻最多 10 頁再翻回原頁 |
 | `b` / `R` | 同上，但固定停頓 150 ms / 600 ms（準備到一半就翻頁） |
@@ -200,6 +200,10 @@ m5papers3-vbook/
 ```
 
 ---
+
+## V3.25 更新紀錄
+- **降低大型書籍的內部 SRAM 用量**：字形索引、LRU 節點與點陣移至 PSRAM，按需分配每塊最多 256 KB、合計上限 2.5 MB 的記憶體池。快取空間不足時優先淘汰最久未用的字形，無法快取仍直接繪製。保留原有預繪與刷新時機。
+- **書籍索引**：ZIP 項目、章節路徑與標題、解析期間的 OPF／NCX 對照表改用 PSRAM。序列埠 `S` 新增 `[MEM]`，可比對連續翻頁前後的記憶體與快取使用量。
 
 ## V3.24 更新紀錄
 - **開源準備**：新增 MIT `LICENSE`；About 頁面作者改顯示 `github.com/johnsontylu`（移除 email）。

@@ -7,7 +7,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <unordered_map>
+#include <memory>
+#include <utility>
 
 namespace vbook {
 
@@ -76,7 +77,7 @@ size_t sdReadSafe(File& file, uint8_t* dst, size_t len) {
     uint8_t* sramBuf = static_cast<uint8_t*>(
         heap_caps_malloc(kSector, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
     if (!sramBuf) {
-        return file.read(dst, len);
+        return 0; // Never pass a possibly external destination to the SD driver.
     }
 
     size_t total = 0;
@@ -181,7 +182,7 @@ EpubStreamReader::~EpubStreamReader() {
     close();
 }
 
-bool EpubStreamReader::pathEqualsIgnoreCase(const std::string& a, const std::string& b) {
+bool EpubStreamReader::pathEqualsIgnoreCase(std::string_view a, std::string_view b) {
     if (a.size() != b.size()) {
         return false;
     }
@@ -424,8 +425,9 @@ bool EpubStreamReader::allocateChapterBuffer(size_t size) {
 
 void EpubStreamReader::close() {
     freeChapterBuffer();
-    _zipEntries.clear();
-    _chapters.clear();
+    // Release capacity as well as strings before opening another large book.
+    BookVector<ZipCentralDirEntry>().swap(_zipEntries);
+    BookVector<ChapterInfo>().swap(_chapters);
     _bookPath.clear();
     _bookTitle.clear();
     _opfDir.clear();
@@ -438,7 +440,7 @@ bool EpubStreamReader::openBookPath(const std::string& path, bool sdMounted) {
 
     if (path.empty() || path == kDemoBookPath) {
         openBuiltInDemo();
-        return true;
+        return isOpen();
     }
     if (!sdMounted) {
         _lastError = "SD 卡未掛載";
@@ -467,10 +469,10 @@ bool EpubStreamReader::openAuto(bool sdMounted, const char* booksDir) {
         }
     }
     openBuiltInDemo();
-    return true;
+    return isOpen();
 }
 
-void EpubStreamReader::openBuiltInDemo() {
+void EpubStreamReader::openBuiltInDemo() try {
     close();
     _lastError.clear();
     _source    = BookSource::BuiltInDemo;
@@ -478,10 +480,13 @@ void EpubStreamReader::openBuiltInDemo() {
     _bookTitle = "墨水與山海（示範書）";
     _chapters.push_back({"卷一・墨水與山海", "builtin://demo/ch1", 0, 0});
     _chapters.push_back({"卷二・排版檢核與操作導覽", "builtin://demo/ch2", 0, 0});
-    loadChapter(0);
+    if (!loadChapter(0)) close();
+} catch (const std::bad_alloc&) {
+    close();
+    _lastError = "示範書索引記憶體不足";
 }
 
-bool EpubStreamReader::openTxtFile(const char* path) {
+bool EpubStreamReader::openTxtFile(const char* path) try {
     if (!path || !_sdMounted || !SD.exists(path)) {
         _lastError = "無法開啟 TXT";
         return false;
@@ -540,7 +545,6 @@ bool EpubStreamReader::openTxtFile(const char* path) {
 
         ChapterInfo ch;
         ch.title        = "第 " + std::to_string(idx++) + " 節";
-        ch.internalPath = _bookPath;
         ch.txtStartOff  = offset;
         ch.txtByteLen   = endOff - offset;
         _chapters.push_back(std::move(ch));
@@ -554,9 +558,13 @@ bool EpubStreamReader::openTxtFile(const char* path) {
                   static_cast<unsigned long>(totalSize),
                   static_cast<unsigned>(_chapters.size()));
     return loadChapter(0);
+} catch (const std::bad_alloc&) {
+    close();
+    _lastError = "TXT 索引記憶體不足";
+    return false;
 }
 
-bool EpubStreamReader::openEpubFile(const char* path) {
+bool EpubStreamReader::openEpubFile(const char* path) try {
     if (!path || !_sdMounted || !SD.exists(path)) {
         _lastError = "無法開啟 EPUB";
         return false;
@@ -604,6 +612,10 @@ bool EpubStreamReader::openEpubFile(const char* path) {
         return false;
     }
     return true;
+} catch (const std::bad_alloc&) {
+    close();
+    _lastError = "EPUB 索引記憶體不足";
+    return false;
 }
 
 const char* EpubStreamReader::getChapterTitle(size_t index) const {
@@ -669,14 +681,16 @@ bool EpubStreamReader::parseZipCentralDirectory(File& file) {
         return false;
     }
 
-    uint8_t* cdBuf = static_cast<uint8_t*>(allocPsramOrHeap(cdSize));
+    // Keep ownership across reserve()/string allocations, including index allocation failure.
+    std::unique_ptr<uint8_t, decltype(&free)> directory(
+        static_cast<uint8_t*>(allocPsramOrHeap(cdSize)), &free);
+    uint8_t* cdBuf = directory.get();
     if (!cdBuf) {
         return false;
     }
 
     file.seek(cdOffset);
     if (sdReadSafe(file, cdBuf, cdSize) != cdSize) {
-        free(cdBuf);
         return false;
     }
 
@@ -711,7 +725,7 @@ bool EpubStreamReader::parseZipCentralDirectory(File& file) {
         p += 46u + nameLen + extraLen + commLen;
     }
 
-    free(cdBuf);
+    directory.reset();
     yield();
     return !_zipEntries.empty();
 }
@@ -725,9 +739,9 @@ bool EpubStreamReader::extractZipEntryToBuffer(const std::string& entryPath,
     *outData = nullptr;
     *outSize = 0;
 
-    std::string cleanTarget = entryPath;
+    std::string_view cleanTarget(entryPath);
     if (!cleanTarget.empty() && cleanTarget[0] == '/') {
-        cleanTarget.erase(cleanTarget.begin());
+        cleanTarget.remove_prefix(1);
     }
 
     // Exact match first, then case-insensitive fallback
@@ -895,8 +909,8 @@ void EpubStreamReader::enrichChapterTitlesFromNcx(const std::string& ncxPath) {
     const std::string nDir = (slashPos != std::string::npos) ? ncxPath.substr(0, slashPos) : "";
 
     // Compact sorted vector replaces unordered_map to save internal SRAM on 400+ chapter omnibuses
-    using PathTitlePair = std::pair<std::string, std::string>;
-    std::vector<PathTitlePair> hrefTitles;
+    using PathTitlePair = std::pair<BookString, BookString>;
+    BookVector<PathTitlePair> hrefTitles;
 
     {
         tinyxml2::XMLDocument ncxDoc;
@@ -909,7 +923,7 @@ void EpubStreamReader::enrichChapterTitlesFromNcx(const std::string& ncxPath) {
 
         struct Walker {
             const std::string& baseDir;
-            std::vector<PathTitlePair>& out;
+            BookVector<PathTitlePair>& out;
             void visit(tinyxml2::XMLElement* parent, int depth) {
                 if (!parent || depth > 8) return;
                 for (auto* np = parent->FirstChildElement(); np != nullptr; np = np->NextSiblingElement()) {
@@ -967,11 +981,11 @@ void EpubStreamReader::enrichChapterTitlesFromNcx(const std::string& ncxPath) {
         auto it = std::lower_bound(hrefTitles.begin(),
                                    hrefTitles.end(),
                                    ch.internalPath,
-                                   [](const PathTitlePair& elem, const std::string& key) {
+                                   [](const PathTitlePair& elem, const BookString& key) {
                                        return elem.first < key;
                                    });
         if (it != hrefTitles.end() && it->first == ch.internalPath && !it->second.empty()) {
-            ch.title = ScToTcConverter::convertUtf8(it->second, effMode);
+            ch.title = ScToTcConverter::convertUtf8(it->second.data(), it->second.size(), effMode);
         }
     }
 }
@@ -1061,8 +1075,8 @@ bool EpubStreamReader::parseEpubStructure() {
             _bookIsSimplified = true;
         }
 
-        using IdHrefPair = std::pair<std::string, std::string>;
-        std::vector<IdHrefPair> manifest;
+        using IdHrefPair = std::pair<BookString, BookString>;
+        BookVector<IdHrefPair> manifest;
         if (auto* man = findChildByLocalName(pkg, "manifest")) {
             for (auto* item = man->FirstChildElement(); item != nullptr; item = item->NextSiblingElement()) {
                 if (!xmlLocalNameEquals(item->Name(), "item")) continue;
@@ -1084,7 +1098,7 @@ bool EpubStreamReader::parseEpubStructure() {
             return a.first < b.first;
         });
 
-        auto findManifest = [&](const char* key) -> const std::string* {
+        auto findManifest = [&](const char* key) -> const BookString* {
             auto it = std::lower_bound(manifest.begin(),
                                        manifest.end(),
                                        key,
@@ -1101,7 +1115,7 @@ bool EpubStreamReader::parseEpubStructure() {
         if (auto* spine = findChildByLocalName(pkg, "spine")) {
             if (ncxPath.empty()) {
                 if (const char* tocId = spine->Attribute("toc")) {
-                    if (const std::string* p = findManifest(tocId)) {
+                    if (const BookString* p = findManifest(tocId)) {
                         ncxPath = *p;
                     }
                 }
@@ -1114,7 +1128,7 @@ bool EpubStreamReader::parseEpubStructure() {
                 if (!idref) {
                     continue;
                 }
-                if (const std::string* href = findManifest(idref)) {
+                if (const BookString* href = findManifest(idref)) {
                     ChapterInfo ch;
                     ch.title        = "第 " + std::to_string(idx++) + " 章";
                     ch.internalPath = *href;
@@ -1341,6 +1355,11 @@ bool EpubStreamReader::loadChapter(size_t chapterIndex) {
         f.seek(ch.txtStartOff);
         const size_t readBytes = sdReadSafe(f, reinterpret_cast<uint8_t*>(rawBuf), ch.txtByteLen);
         f.close();
+        if (readBytes != ch.txtByteLen) {
+            free(rawBuf);
+            _lastError = "TXT 章節讀取不完整";
+            return false;
+        }
         rawBuf[readBytes] = '\0';
 
         const ScToTcMode effMode =
@@ -1365,7 +1384,7 @@ bool EpubStreamReader::loadChapter(size_t chapterIndex) {
     if (_source == BookSource::SdEpub) {
         uint8_t* rawXhtml = nullptr;
         size_t   rawSize  = 0;
-        if (!extractZipEntryToBuffer(_chapters[chapterIndex].internalPath, &rawXhtml, &rawSize)) {
+        if (!extractZipEntryToBuffer(_chapters[chapterIndex].internalPath.c_str(), &rawXhtml, &rawSize)) {
             if (_lastError.empty()) {
                 _lastError = "章節 XHTML 解壓失敗";
             }

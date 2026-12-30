@@ -707,8 +707,7 @@ void ReaderUi::renderTocModal(HalPaperS3& hal,
                false,
                UiCommand::CloseOverlay);
 
-    const auto& chapters       = reader.getChapters();
-    const size_t totalChapters = chapters.size();
+    const size_t totalChapters = reader.getChapterCount();
     const size_t perPage       = getTocItemsPerPage(h);
     const size_t totalPages    = std::max<size_t>(1, (totalChapters + perPage - 1) / perPage);
     const size_t clampedPage   = std::min<size_t>(tocPage, totalPages - 1);
@@ -734,7 +733,7 @@ void ReaderUi::renderTocModal(HalPaperS3& hal,
         }
 
         char lineBuf[192];
-        const std::string chTitle = truncateUtf8Display(chapters[idx].title, maxChars);
+        const std::string chTitle = truncateUtf8Display(reader.getChapterTitle(idx), maxChars);
         std::snprintf(lineBuf,
                       sizeof(lineBuf),
                       "%s%02u. %s",
