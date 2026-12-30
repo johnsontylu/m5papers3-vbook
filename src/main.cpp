@@ -34,7 +34,7 @@ using namespace vbook;
 
 namespace {
 
-constexpr const char* kFirmwareVersion          = "V3.24";
+constexpr const char* kFirmwareVersion          = "V3.25";
 constexpr const char* kFirmwareAuthor           = "github.com/johnsontylu";
 constexpr uint32_t    kLightSleepIdleThresholdMs = 120000;
 constexpr uint32_t    kUsbPromptTimeoutMs        = 3000;
@@ -1856,6 +1856,18 @@ void printDeviceState() {
     if (!g_bootPerfLine.empty()) {
         Serial.printf("[BOOTPERF] %s\n", g_bootPerfLine.c_str());
     }
+    // Query heap diagnostics only on request, never in the page-turn path.
+    constexpr uint32_t internal = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
+    const auto& cache = g_fonts.glyphCache();
+    Serial.printf("[MEM] internalFreeKB=%u internalMinKB=%u internalLargestKB=%u psramLargestKB=%u"
+                  " glyphCount=%u glyphUsedKB=%u glyphPoolKB=%u\n",
+                  static_cast<unsigned>(heap_caps_get_free_size(internal) / 1024u),
+                  static_cast<unsigned>(heap_caps_get_minimum_free_size(internal) / 1024u),
+                  static_cast<unsigned>(heap_caps_get_largest_free_block(internal) / 1024u),
+                  static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) / 1024u),
+                  static_cast<unsigned>(cache.size()),
+                  static_cast<unsigned>(cache.usedBytes() / 1024u),
+                  static_cast<unsigned>(cache.reservedBytes() / 1024u));
     Serial.printf("[STATE] fw=%s up=%lus mode=%u open=%d book='%s' ch=%u/%u page=%u/%u font='%s' ttf=%d size=%u orient=%u dir=%c"
                   " sd=%d psramFreeKB=%lu heapFreeKB=%lu\n",
                   kFirmwareVersion,

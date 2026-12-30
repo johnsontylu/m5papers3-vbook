@@ -5,9 +5,8 @@
 #include "ft2build.h"
 #include FT_FREETYPE_H
 #include <cstdint>
-#include <list>
+#include "GlyphCache.h"
 #include <string>
-#include <unordered_map>
 #include <vector>
 
 namespace vbook {
@@ -32,7 +31,7 @@ struct FontOption {
 class FontManager {
 public:
     // Default 2.5 MB PSRAM LRU glyph bitmap cache
-    static constexpr uint32_t    kDefaultCacheBytes   = 2560UL * 1024UL;
+    static constexpr uint32_t    kDefaultCacheBytes   = GlyphCache::kMaxBytes;
     static constexpr uint32_t    kInMemoryFontMaxSize = 4UL * 1024UL * 1024UL;
     static constexpr uint16_t    kDefaultFontSize     = 32;
     static constexpr uint16_t    kFallbackFontSize    = 24;
@@ -105,6 +104,7 @@ public:
         uint32_t sdReadUs = 0; // time spent reading the font file
     };
     GlyphStats takeGlyphStats();
+    const GlyphCache& glyphCache() const { return _glyphCache; }
     uint32_t getLastLoadMs() const { return _lastLoadMs; } // duration of the last font file load
 
     // Diagnostics for the raw-sector font reader
@@ -118,21 +118,8 @@ public:
     bool verifySdReads(uint32_t samples, uint32_t& checked, uint32_t& mismatches);
 
 private:
-    struct CachedGlyph {
-        uint64_t key        = 0;
-        int16_t  bitmapLeft = 0;
-        int16_t  bitmapTop  = 0;
-        uint16_t width      = 0;
-        uint16_t rows       = 0;
-        int16_t  ascender   = 0;
-        bool     missing    = false;
-        uint8_t* pixels     = nullptr;
-        size_t   pixelBytes = 0;
-    };
-
     void unloadCurrentFont();
-    void clearGlyphCache();
-    const CachedGlyph* lookupOrRasterizeGlyph(uint32_t codepoint, uint16_t pixelSize);
+    CachedGlyph lookupOrRasterizeGlyph(uint32_t codepoint, uint16_t pixelSize);
     void blitCachedGlyph(const CachedGlyph& g,
                          int32_t cellX,
                          int32_t cellY,
@@ -161,10 +148,7 @@ private:
     int32_t                 _emboldenPer32Px; // 26.6 fixed-point outline embolden strength calibrated at 32px
     bool                    _sdSuspended = false; // card access suspended; glyph cache hits only
 
-    std::list<CachedGlyph>                                         _lruList;
-    std::unordered_map<uint64_t, std::list<CachedGlyph>::iterator> _lruMap;
-    size_t                                                         _cacheUsedBytes;
-    size_t                                                         _cacheMaxBytes;
+    GlyphCache              _glyphCache;
 
     M5Canvas*               _canvas;
     bool                    _ttfLoaded;

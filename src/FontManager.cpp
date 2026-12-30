@@ -422,11 +422,6 @@ bool hasFontExtension(const std::string& path) {
     return (ext == ".ttf" || ext == ".otf" || ext == ".ttc");
 }
 
-void* allocPsram(size_t sz) {
-    void* p = ps_malloc(sz);
-    return p ? p : malloc(sz);
-}
-
 } // namespace
 
 FontManager::FontManager()
@@ -435,8 +430,6 @@ FontManager::FontManager()
       _fontMemBuf(nullptr),
       _ftActivePixelSize(0),
       _emboldenPer32Px(0),
-      _cacheUsedBytes(0),
-      _cacheMaxBytes(kDefaultCacheBytes),
       _canvas(nullptr),
       _ttfLoaded(false),
       _fontSize(kDefaultFontSize),
@@ -451,20 +444,8 @@ FontManager::~FontManager() {
     }
 }
 
-void FontManager::clearGlyphCache() {
-    for (auto& g : _lruList) {
-        if (g.pixels) {
-            free(g.pixels);
-            g.pixels = nullptr;
-        }
-    }
-    _lruList.clear();
-    _lruMap.clear();
-    _cacheUsedBytes = 0;
-}
-
 void FontManager::unloadCurrentFont() {
-    clearGlyphCache();
+    _glyphCache.clear();
     if (_ftFace) {
         FT_Done_Face(_ftFace);
         _ftFace = nullptr;
@@ -729,7 +710,7 @@ bool FontManager::loadFontByPath(const std::string& path, bool sdMounted) {
             _lastLoadNote.clear();
             Serial.printf("[FontManager] Resumed '%s' after SD remount (glyph cache kept: %u glyphs)\n",
                           path.c_str(),
-                          static_cast<unsigned>(_lruList.size()));
+                          static_cast<unsigned>(_glyphCache.size()));
             return true;
         }
         Serial.printf("[FontManager] '%s' changed or missing after SD remount; reloading.\n", path.c_str());
@@ -945,7 +926,7 @@ bool FontManager::begin(M5Canvas& canvas,
                         uint32_t cacheBytes) {
     _canvas        = &canvas;
     _fontSize      = fontSize;
-    _cacheMaxBytes = cacheBytes;
+    _glyphCache.setLimit(cacheBytes);
 
     // The /fonts directory listing is not needed to load the preferred font; the caller runs
     // scanAvailableFonts() after the first screen is up (it is also run on demand by the fallback
@@ -1016,27 +997,19 @@ uint16_t FontManager::alphaBlend565(uint8_t alpha, uint16_t fg, uint16_t bg) {
     return static_cast<uint16_t>((r << 11) | (g << 5) | b);
 }
 
-const FontManager::CachedGlyph* FontManager::lookupOrRasterizeGlyph(uint32_t codepoint, uint16_t pixelSize) {
+CachedGlyph FontManager::lookupOrRasterizeGlyph(uint32_t codepoint, uint16_t pixelSize) {
     if (!_ttfLoaded || !_ftFace) {
-        return nullptr;
+        return {};
     }
 
     ++_glyphStats.lookups;
-    const uint64_t key = (static_cast<uint64_t>(codepoint) << 16) | static_cast<uint64_t>(pixelSize);
-    auto it = _lruMap.find(key);
-    if (it != _lruMap.end()) {
-        _lruList.splice(_lruList.begin(), _lruList, it->second);
-        return &(*it->second);
+    if (const auto* hit = _glyphCache.find(codepoint, pixelSize)) {
+        return *hit;
     }
 
-    // If SD font stream already tripped its I/O circuit-breaker, fail fast (0ms) so fallback renders smoothly!
-    if (g_fontSdIoFailed && !_fontMemBuf) {
-        return nullptr;
-    }
-
-    // The card is unavailable (between releaseSdHandle() and the reload): cached glyphs only.
-    if (_sdSuspended) {
-        return nullptr;
+    // During an SD failure or remount we can only use glyphs already in memory.
+    if ((g_fontSdIoFailed && !_fontMemBuf) || _sdSuspended) {
+        return {};
     }
 
     // Account the rasterization time of this cache miss on every exit path below.
@@ -1053,12 +1026,8 @@ const FontManager::CachedGlyph* FontManager::lookupOrRasterizeGlyph(uint32_t cod
     }
 
     CachedGlyph entry;
-    entry.key = key;
-
     const FT_UInt gid = FT_Get_Char_Index(_ftFace, static_cast<FT_ULong>(codepoint));
-    if (gid == 0) {
-        entry.missing = true;
-    } else {
+    if (gid != 0) {
         // Load unhinted outline (faster + uniform CJK strokes), apply calibrated E-Ink embolden, then render
         FT_Error err = FT_Load_Glyph(_ftFace, gid, FT_LOAD_NO_HINTING);
         if (err == 0 && _emboldenPer32Px > 0 && _ftFace->glyph->format == FT_GLYPH_FORMAT_OUTLINE) {
@@ -1069,13 +1038,7 @@ const FontManager::CachedGlyph* FontManager::lookupOrRasterizeGlyph(uint32_t cod
         if (err == 0) {
             err = FT_Render_Glyph(_ftFace->glyph, FT_RENDER_MODE_NORMAL);
         }
-        if (err != 0) {
-            if (g_fontSdIoFailed) {
-                return nullptr;
-            }
-            // Genuine glyph parse failure (not SD I/O error): cache as missing to avoid repeated retries
-            entry.missing = true;
-        } else {
+        if (err == 0) {
             const FT_GlyphSlot slot = _ftFace->glyph;
             const FT_Bitmap& bm     = slot->bitmap;
 
@@ -1086,42 +1049,18 @@ const FontManager::CachedGlyph* FontManager::lookupOrRasterizeGlyph(uint32_t cod
             entry.ascender   = static_cast<int16_t>(_ftFace->size->metrics.ascender >> 6);
 
             if (bm.width > 0 && bm.rows > 0 && bm.buffer != nullptr) {
-                const size_t bytes = static_cast<size_t>(bm.width) * static_cast<size_t>(bm.rows);
-                uint8_t* copyBuf   = static_cast<uint8_t*>(allocPsram(bytes));
-                if (copyBuf) {
-                    for (uint32_t r = 0; r < bm.rows; ++r) {
-                        std::memcpy(copyBuf + r * bm.width,
-                                    bm.buffer + r * static_cast<uint32_t>(std::abs(bm.pitch)),
-                                    bm.width);
-                    }
-                    entry.pixels     = copyBuf;
-                    entry.pixelBytes = bytes;
-                } else {
-                    entry.missing = true;
-                }
-            } else {
-                if (codepoint != ' ' && codepoint != 0x3000) {
-                    entry.missing = true;
-                }
+                entry.pixels = bm.buffer;
+                entry.pitch  = bm.pitch;
             }
         }
     }
 
-    const size_t entryFootprint = sizeof(CachedGlyph) + entry.pixelBytes + 64;
-    while (!_lruList.empty() && (_cacheUsedBytes + entryFootprint > _cacheMaxBytes)) {
-        auto& tail = _lruList.back();
-        _lruMap.erase(tail.key);
-        _cacheUsedBytes -= (sizeof(CachedGlyph) + tail.pixelBytes + 64);
-        if (tail.pixels) {
-            free(tail.pixels);
-        }
-        _lruList.pop_back();
+    // Never cache a transient I/O failure as a missing glyph. On a miss, the caller blits
+    // FreeType's buffer before the next FT_Load_Glyph, even if no PSRAM could be reserved.
+    if (!g_fontSdIoFailed) {
+        _glyphCache.insert(codepoint, pixelSize, entry);
     }
-
-    _lruList.push_front(entry);
-    _lruMap[key] = _lruList.begin();
-    _cacheUsedBytes += entryFootprint;
-    return &_lruList.front();
+    return entry;
 }
 
 void FontManager::blitCachedGlyph(const CachedGlyph& g,
@@ -1162,7 +1101,7 @@ void FontManager::blitCachedGlyph(const CachedGlyph& g,
             for (uint16_t row = 0; row < g.rows; ++row) {
                 const int32_t py = dstY + row;
                 if (py < 0 || py >= fbH) continue;
-                const uint8_t* srcRow = g.pixels + static_cast<size_t>(row) * g.width;
+                const uint8_t* srcRow = g.pixels + static_cast<ptrdiff_t>(row) * g.pitch;
                 uint8_t* dstRow       = fb + static_cast<size_t>(py) * fbW;
                 for (uint16_t col = 0; col < g.width; ++col) {
                     const uint8_t alpha = srcRow[col];
@@ -1189,7 +1128,7 @@ void FontManager::blitCachedGlyph(const CachedGlyph& g,
     // Generic fallback path for non-grayscale8 canvases
     _canvas->startWrite();
     for (uint16_t row = 0; row < g.rows; ++row) {
-        const uint8_t* srcRow = g.pixels + static_cast<size_t>(row) * g.width;
+        const uint8_t* srcRow = g.pixels + static_cast<ptrdiff_t>(row) * g.pitch;
         const int32_t py      = dstY + row;
         for (uint16_t col = 0; col < g.width; ++col) {
             const uint8_t alpha = srcRow[col];
@@ -1302,9 +1241,9 @@ void FontManager::drawGlyphInCell(uint32_t codepoint,
     }
 
     if (_ttfLoaded) {
-        const CachedGlyph* g = lookupOrRasterizeGlyph(codepoint, cellSize);
-        if (g && !g->missing && g->pixels) {
-            blitCachedGlyph(*g, cellX, cellY, cellSize, fgColor, bgColor, alignMode);
+        const CachedGlyph g = lookupOrRasterizeGlyph(codepoint, cellSize);
+        if (g.pixels) {
+            blitCachedGlyph(g, cellX, cellY, cellSize, fgColor, bgColor, alignMode);
             return;
         }
     }

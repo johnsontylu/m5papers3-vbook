@@ -1,5 +1,6 @@
 #pragma once
 
+#include "BookIndex.h"
 #include "ScToTcConverter.h"
 
 #include <Arduino.h>
@@ -7,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace vbook {
@@ -26,14 +28,14 @@ struct BookEntry {
 };
 
 struct ChapterInfo {
-    std::string title;
-    std::string internalPath; // XHTML path inside EPUB or virtual path
+    BookString title;
+    BookString internalPath; // XHTML path inside EPUB (TXT chapters use byte offsets)
     uint32_t    txtStartOff = 0; // For large TXT virtual chapter slicing
     uint32_t    txtByteLen  = 0;
 };
 
 struct ZipCentralDirEntry {
-    std::string name;
+    BookString  name;
     uint16_t    compressionMethod = 0; // 0 = Stored, 8 = Deflated
     uint32_t    compressedSize    = 0;
     uint32_t    uncompressedSize  = 0;
@@ -78,7 +80,7 @@ public:
     size_t      getChapterCount() const { return _chapters.size(); }
     size_t      getCurrentChapterIndex() const { return _currentChapter; }
     const char* getChapterTitle(size_t index) const;
-    const std::vector<ChapterInfo>& getChapters() const { return _chapters; }
+    const BookVector<ChapterInfo>& getChapters() const { return _chapters; }
 
     bool loadChapter(size_t chapterIndex);
     bool nextChapter();
@@ -103,7 +105,7 @@ private:
     bool parseZipCentralDirectory(File& file);
     bool extractZipEntryToBuffer(const std::string& entryPath, uint8_t** outData, size_t* outSize);
     static std::string normalizeZipPath(const std::string& baseDir, const std::string& relPath);
-    static bool pathEqualsIgnoreCase(const std::string& a, const std::string& b);
+    static bool pathEqualsIgnoreCase(std::string_view a, std::string_view b);
 
     bool parseEpubStructure();
     void enrichChapterTitlesFromNcx(const std::string& ncxPath);
@@ -121,8 +123,8 @@ private:
     std::string                     _bookTitle;
     std::string                     _opfDir;
     std::string                     _lastError;
-    std::vector<ZipCentralDirEntry> _zipEntries;
-    std::vector<ChapterInfo>        _chapters;
+    BookVector<ZipCentralDirEntry> _zipEntries;
+    BookVector<ChapterInfo>        _chapters;
     size_t                          _currentChapter;
 
     char*                           _chapterBuffer;
